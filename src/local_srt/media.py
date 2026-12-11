@@ -23,14 +23,12 @@ def find_ffmpeg() -> Path | None:
     local = bundled_base_dir() / "ffmpeg" / ("ffmpeg.exe" if sys.platform == "win32" else "ffmpeg")
     if local.exists():
         return local
-    if sys.platform == "darwin":
-        try:
-            from imageio_ffmpeg import get_ffmpeg_exe
+    try:
+        from imageio_ffmpeg import get_ffmpeg_exe
 
-            return Path(get_ffmpeg_exe())
-        except (ImportError, RuntimeError):
-            return None
-    return None
+        return Path(get_ffmpeg_exe())
+    except (ImportError, RuntimeError):
+        return None
 
 
 def decode_to_pcm16k(input_path: Path, ffmpeg_path: Path | None = None) -> tuple[np.ndarray, float]:

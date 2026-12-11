@@ -64,21 +64,23 @@ Windows x64 請執行 `LocalSRT-Setup-v0.2.1.exe`。Apple Silicon Mac（macOS 14
 
 ## Important Notes
 
-- The Windows installer downloads the required runtime files during setup.
+- The Windows installer downloads the required runtime files during setup with the bundled `uv`. Downloads are cached, so running the installer again is fast.
+- ffmpeg comes with the `imageio-ffmpeg` Python package, so there is no separate ffmpeg download. An ffmpeg already on your PATH is used first.
 - Qwen speech models download later during first transcription.
 - The NVIDIA GPU option requires a compatible NVIDIA GPU and driver.
 
 ## 重要注意事項
 
-- Windows 安裝程式會在設定過程中下載必要的執行環境。
+- Windows 安裝程式會在設定過程中用內附的 `uv` 下載必要的執行環境。下載內容會被快取，重新執行安裝程式會很快。
+- ffmpeg 由 `imageio-ffmpeg` Python 套件提供，不再另外下載 ffmpeg。若 PATH 上已經有 ffmpeg，會優先使用它。
 - Qwen 語音模型會在第一次轉錄時再下載。
 - NVIDIA GPU 選項需要相容的 NVIDIA GPU 與驅動程式。
 
 ## Build installers
 
-Both builds require Go 1.27.3 or newer. Run these commands from the repository root.
+Both builds require Go 1.27.3 or newer and `uv` on PATH. Run these commands from the repository root.
 
 - Windows x64 (PowerShell 7): `./scripts/build_installer_exe.ps1` and `./scripts/build_online_installer.ps1`.
-- Apple Silicon Mac (with `uv` on PATH): `bash scripts/build_macos_installer.sh`.
+- Apple Silicon Mac: `bash scripts/build_macos_installer.sh`.
 
 The installers are written to `release/`. Pushing a version tag builds and publishes both platforms through GitHub Actions. For desktop development, set `LOCAL_SRT_PYTHON` to an absolute path to Python with the Local SRT package installed.

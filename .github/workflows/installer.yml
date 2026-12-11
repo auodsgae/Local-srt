@@ -1,0 +1,64 @@
+name: Windows installer smoke test
+
+on:
+  pull_request:
+    paths:
+      - "packaging/online-installer/**"
+      - "scripts/build_*.ps1"
+      - "src/local_srt/media.py"
+      - "pyproject.toml"
+      - ".github/workflows/installer.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: '0.13.9'
+      - name: Build online installer zip
+        shell: pwsh
+        run: .\scripts\build_online_installer.ps1
+      - name: Install from the zip (portable, CPU)
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path pyproject.toml -Pattern '^version = "([^"]+)"$').Matches[0].Groups[1].Value
+          $work = Join-Path $env:RUNNER_TEMP "localsrt"
+          Expand-Archive "release\LocalSRT-OnlineInstaller-v$version.zip" $work
+          $env:PATH = ($env:PATH -split ';' | Where-Object { -not (Test-Path (Join-Path $_ 'ffmpeg.exe')) }) -join ';'
+          Measure-Command { & "$work\uv.exe" run --no-config --no-project --managed-python --python 3.12 "$work\install_localsrt.py" --portable --cpu | Out-Host }
+          if ($LASTEXITCODE -ne 0) { throw "First install failed" }
+          $again = Measure-Command { & "$work\uv.exe" run --no-config --no-project --managed-python --python 3.12 "$work\install_localsrt.py" --portable --cpu | Out-Host }
+          if ($LASTEXITCODE -ne 0) { throw "Repeat install failed" }
+          Write-Host "Repeat install took $($again.TotalSeconds) seconds"
+          foreach ($file in @("python\python.exe", "LocalSRT-MyGO.exe", "LocalSRT.cmd")) {
+            if (-not (Test-Path (Join-Path $work $file))) { throw "Missing $file" }
+          }
+      - name: Decode audio with the installed ffmpeg
+        shell: pwsh
+        run: |
+          $work = Join-Path $env:RUNNER_TEMP "localsrt"
+          $env:PATH = ($env:PATH -split ';' | Where-Object { -not (Test-Path (Join-Path $_ 'ffmpeg.exe')) }) -join ';'
+          & "$work\python\python.exe" -c @"
+          import math, struct, subprocess, wave, tempfile, pathlib
+          from local_srt.media import find_ffmpeg, decode_to_pcm16k
+          ffmpeg = find_ffmpeg()
+          print('ffmpeg:', ffmpeg)
+          assert 'imageio_ffmpeg' in str(ffmpeg), ffmpeg
+          src = pathlib.Path(tempfile.gettempdir()) / 'tone.mp3'
+          subprocess.run([str(ffmpeg), '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2', str(src)], check=True)
+          audio, seconds = decode_to_pcm16k(src)
+          print(audio.shape, seconds)
+          assert 1.9 < seconds < 2.2
+          "@
+          if ($LASTEXITCODE -ne 0) { throw "Decode check failed" }

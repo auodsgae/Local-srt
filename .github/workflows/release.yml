@@ -17,17 +17,20 @@ jobs:
         with:
           go-version-file: desktop/go.mod
           cache-dependency-path: desktop/go.sum
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: '0.13.9'
       - name: Test desktop app
         working-directory: desktop
         run: go test ./...
 
       - name: Build online installer zip
         shell: pwsh
-        run: .\scripts\build_online_installer.ps1 -SourceRef $env:GITHUB_REF_NAME
+        run: .\scripts\build_online_installer.ps1
 
       - name: Build setup executable
         shell: pwsh
-        run: .\scripts\build_installer_exe.ps1 -SourceRef $env:GITHUB_REF_NAME
+        run: .\scripts\build_installer_exe.ps1
 
       - uses: actions/upload-artifact@v4
         with:
