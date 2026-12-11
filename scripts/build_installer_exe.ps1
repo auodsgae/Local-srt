@@ -1,7 +1,3 @@
-param(
-    [string]$SourceRef = "main"
-)
-
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -15,7 +11,8 @@ $releaseDir = Join-Path $root "release"
 $buildDir = Join-Path $releaseDir "installer-exe-build"
 $payloadDir = Join-Path $buildDir "payload\LocalSRT-source"
 $payloadZip = Join-Path $buildDir "LocalSRT-source.zip"
-$installerScript = Join-Path $buildDir "Install-LocalSRT.ps1"
+$installerScript = Join-Path $buildDir "install_localsrt.py"
+$uvExe = Join-Path $buildDir "uv.exe"
 $sourcePath = Join-Path $buildDir "LocalSRTInstaller.cs"
 $exePath = Join-Path $releaseDir "LocalSRT-Setup-v$version.exe"
 
@@ -28,21 +25,16 @@ if (Test-Path $exePath) {
 }
 
 New-Item -ItemType Directory -Force -Path $payloadDir | Out-Null
-Copy-Item -Recurse -Force (Join-Path $root "src") (Join-Path $payloadDir "src")
-Get-ChildItem -Path $payloadDir -Recurse -Directory -Filter "__pycache__" |
-    Remove-Item -Recurse -Force
-Get-ChildItem -Path $payloadDir -Recurse -File |
-    Where-Object { $_.Extension -in @(".pyc", ".pyo") } |
-    Remove-Item -Force
-Copy-Item -Force (Join-Path $root "pyproject.toml") (Join-Path $payloadDir "pyproject.toml")
-Copy-Item -Force (Join-Path $root "README.md") (Join-Path $payloadDir "README.md")
+& (Join-Path $PSScriptRoot "build_worker_wheel.ps1") -OutDir $payloadDir
 & (Join-Path $PSScriptRoot "build_mygo_windows.ps1") -Output (Join-Path $payloadDir "LocalSRT-MyGO.exe")
 Compress-Archive -Path (Join-Path $payloadDir "*") -DestinationPath $payloadZip -CompressionLevel Optimal
 
-Copy-Item -Force (Join-Path $root "packaging\online-installer\Install-LocalSRT.ps1") $installerScript
-$installerText = Get-Content -Raw -Path $installerScript
-$installerText = $installerText.Replace('[string]$SourceRef = "main"', "[string]`$SourceRef = `"$SourceRef`"")
-Set-Content -Encoding ASCII -Path $installerScript -Value $installerText
+Copy-Item -Force (Join-Path $root "packaging\online-installer\install_localsrt.py") $installerScript
+$uv = Get-Command uv -ErrorAction SilentlyContinue
+if (-not $uv) {
+    throw "uv was not found on PATH. Install uv to build the Windows installer."
+}
+Copy-Item -Force $uv.Source $uvExe
 
 $csharp = @"
 using System;
@@ -70,47 +62,41 @@ internal static class LocalSrtInstaller
 
         string tempDir = Path.Combine(Path.GetTempPath(), "LocalSRT-Setup-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
-        string scriptPath = Path.Combine(tempDir, "Install-LocalSRT.ps1");
+        string scriptPath = Path.Combine(tempDir, "install_localsrt.py");
+        string uvPath = Path.Combine(tempDir, "uv.exe");
         string payloadPath = Path.Combine(tempDir, "LocalSRT-source.zip");
 
         try
         {
-            ExtractResource("Install-LocalSRT.ps1", scriptPath);
+            ExtractResource("install_localsrt.py", scriptPath);
+            ExtractResource("uv.exe", uvPath);
             ExtractResource("LocalSRT-source.zip", payloadPath);
 
-            var psArgs = new List<string>
+            var setupArgs = new List<string>
             {
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
+                "run",
+                "--no-config",
+                "--no-project",
+                "--managed-python",
+                "--python",
+                "3.12",
                 Quote(scriptPath),
-                "-PayloadZip",
+                "--payload",
                 Quote(payloadPath)
             };
 
             foreach (string arg in args)
             {
-                if (arg == "--cpu")
+                if (arg == "--cpu" || arg == "--cuda" || arg == "--no-desktop-shortcut")
                 {
-                    psArgs.Add("-Runtime");
-                    psArgs.Add("cpu");
-                }
-                else if (arg == "--cuda")
-                {
-                    psArgs.Add("-Runtime");
-                    psArgs.Add("cuda");
-                }
-                else if (arg == "--no-desktop-shortcut")
-                {
-                    psArgs.Add("-NoDesktopShortcut");
+                    setupArgs.Add(arg);
                 }
             }
 
             var startInfo = new ProcessStartInfo
             {
-                FileName = "powershell.exe",
-                Arguments = string.Join(" ", psArgs),
+                FileName = uvPath,
+                Arguments = string.Join(" ", setupArgs),
                 UseShellExecute = false
             };
             using (Process process = Process.Start(startInfo))
@@ -119,6 +105,10 @@ internal static class LocalSrtInstaller
                 if (process.ExitCode != 0)
                 {
                     PauseForError();
+                }
+                else
+                {
+                    Pause("Local SRT setup finished. Press any key to close this window.");
                 }
                 return process.ExitCode;
             }
@@ -163,10 +153,15 @@ internal static class LocalSrtInstaller
 
     private static void PauseForError()
     {
+        Pause("Setup did not finish. Press any key to close this window.");
+    }
+
+    private static void Pause(string message)
+    {
         if (!Console.IsInputRedirected)
         {
             Console.WriteLine();
-            Console.WriteLine("Setup did not finish. Press any key to close this window.");
+            Console.WriteLine(message);
             Console.ReadKey(true);
         }
     }
@@ -184,7 +179,7 @@ if (-not $csc) {
     throw "Could not find the Windows C# compiler."
 }
 
-& $csc /nologo /target:exe /platform:x64 "/out:$exePath" "/resource:$installerScript,Install-LocalSRT.ps1" "/resource:$payloadZip,LocalSRT-source.zip" $sourcePath
+& $csc /nologo /target:exe /platform:x64 "/out:$exePath" "/resource:$installerScript,install_localsrt.py" "/resource:$uvExe,uv.exe" "/resource:$payloadZip,LocalSRT-source.zip" $sourcePath
 if ($LASTEXITCODE -ne 0) {
     throw "Could not build installer exe."
 }

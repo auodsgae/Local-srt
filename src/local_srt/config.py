@@ -6,7 +6,14 @@ from pathlib import Path
 
 APP_NAME = "LocalSRT"
 SAMPLE_RATE = 16_000
-MAX_ALIGN_CHUNK_SECONDS = 270.0
+# The forced aligner accepts at most 180 seconds per call (qwen-asr would split
+# longer pieces itself), so chunks are cut at a quiet point near 180 seconds.
+MAX_ALIGN_CHUNK_SECONDS = 180.0
+CHUNK_SEARCH_SECONDS = 5.0
+# Chunks transcribed together on an NVIDIA GPU. Halved automatically when the
+# GPU runs out of memory.
+GPU_BATCH_SIZE = 4
+MAX_NEW_TOKENS = 2048
 
 ASR_MODELS = {
     "1.7b": "Qwen/Qwen3-ASR-1.7B",

@@ -1,7 +1,3 @@
-param(
-    [string]$SourceRef = "main"
-)
-
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -30,27 +26,25 @@ if (Test-Path $zipPath) {
 
 New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
 New-Item -ItemType Directory -Force -Path $payloadDir | Out-Null
-Copy-Item -Recurse -Force (Join-Path $root "src") (Join-Path $payloadDir "src")
-Get-ChildItem -Path $payloadDir -Recurse -Directory -Filter "__pycache__" |
-    Remove-Item -Recurse -Force
-Get-ChildItem -Path $payloadDir -Recurse -File |
-    Where-Object { $_.Extension -in @(".pyc", ".pyo") } |
-    Remove-Item -Force
-Copy-Item -Force (Join-Path $root "pyproject.toml") (Join-Path $payloadDir "pyproject.toml")
-Copy-Item -Force (Join-Path $root "README.md") (Join-Path $payloadDir "README.md")
+& (Join-Path $PSScriptRoot "build_worker_wheel.ps1") -OutDir $payloadDir
 & (Join-Path $PSScriptRoot "build_mygo_windows.ps1") -Output (Join-Path $payloadDir "LocalSRT-MyGO.exe")
 Compress-Archive -Path (Join-Path $payloadDir "*") -DestinationPath $payloadZip -CompressionLevel Optimal
 Remove-Item -Recurse -Force (Split-Path -Parent $payloadDir)
 
 Copy-Item -Force (Join-Path $root "packaging\online-installer\Install-LocalSRT.cmd") $stageDir
 Copy-Item -Force (Join-Path $root "packaging\online-installer\Install-LocalSRT-Portable.cmd") $stageDir
-$installerPath = Join-Path $stageDir "Install-LocalSRT.ps1"
-Copy-Item -Force (Join-Path $root "packaging\online-installer\Install-LocalSRT.ps1") $installerPath
+Copy-Item -Force (Join-Path $root "packaging\online-installer\install_localsrt.py") $stageDir
 Copy-Item -Force (Join-Path $root "packaging\online-installer\README.md") $stageDir
 
-$installerText = Get-Content -Raw -Path $installerPath
-$installerText = $installerText.Replace('[string]$SourceRef = "main"', "[string]`$SourceRef = `"$SourceRef`"")
-Set-Content -Encoding ASCII -Path $installerPath -Value $installerText
+$uv = Get-Command uv -ErrorAction SilentlyContinue
+if (-not $uv) {
+    throw "uv was not found on PATH. Install uv to build the Windows installer."
+}
+Copy-Item -Force $uv.Source (Join-Path $stageDir "uv.exe")
+$uvVersion = ((& $uv.Source --version) -split " ")[1]
+foreach ($license in @("LICENSE-MIT", "LICENSE-APACHE")) {
+    Invoke-WebRequest -UseBasicParsing -Uri "https://raw.githubusercontent.com/astral-sh/uv/$uvVersion/$license" -OutFile (Join-Path $stageDir "uv-$license")
+}
 
 Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $zipPath -CompressionLevel Optimal
 Write-Host "Created $zipPath"

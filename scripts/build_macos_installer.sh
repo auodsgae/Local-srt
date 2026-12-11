@@ -26,6 +26,7 @@ for license in LICENSE-MIT LICENSE-APACHE; do
     curl -fLsS --retry 2 "https://raw.githubusercontent.com/astral-sh/uv/$uv_version/$license" -o "$resources/uv-$license"
 done
 install -m 644 "$root/packaging/macos/prepare-worker.sh" "$resources/prepare-worker.sh"
+install -m 644 "$root/packaging/constraints.txt" "$root/packaging/excludes.txt" "$resources/"
 cp "$root/pyproject.toml" "$root/README.md" "$worker/"
 git -C "$root" ls-files -z src/local_srt | while IFS= read -r -d '' relative; do
     target="$worker/$relative"
