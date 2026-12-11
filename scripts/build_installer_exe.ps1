@@ -106,6 +106,10 @@ internal static class LocalSrtInstaller
                 {
                     PauseForError();
                 }
+                else
+                {
+                    Pause("Local SRT setup finished. Press any key to close this window.");
+                }
                 return process.ExitCode;
             }
         }
@@ -149,10 +153,15 @@ internal static class LocalSrtInstaller
 
     private static void PauseForError()
     {
+        Pause("Setup did not finish. Press any key to close this window.");
+    }
+
+    private static void Pause(string message)
+    {
         if (!Console.IsInputRedirected)
         {
             Console.WriteLine();
-            Console.WriteLine("Setup did not finish. Press any key to close this window.");
+            Console.WriteLine(message);
             Console.ReadKey(true);
         }
     }
