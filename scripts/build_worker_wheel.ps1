@@ -14,3 +14,6 @@ $outPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPa
 if ($LASTEXITCODE -ne 0) {
     throw "Could not build the Local SRT worker wheel."
 }
+foreach ($pin in @("constraints.txt", "excludes.txt")) {
+    Copy-Item -Force (Join-Path $root "packaging\$pin") (Join-Path $outPath $pin)
+}

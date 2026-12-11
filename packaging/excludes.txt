@@ -1,0 +1,4 @@
+gradio
+flask
+qwen-omni-utils
+sox

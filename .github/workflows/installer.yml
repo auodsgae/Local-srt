@@ -6,6 +6,8 @@ on:
       - "packaging/online-installer/**"
       - "scripts/build_*.ps1"
       - "src/local_srt/media.py"
+      - "packaging/constraints.txt"
+      - "packaging/excludes.txt"
       - "pyproject.toml"
       - ".github/workflows/installer.yml"
   workflow_dispatch:

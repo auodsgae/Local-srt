@@ -103,12 +103,19 @@ class SimpleAlignmentItem:
 def convert_chinese(text: str, script: str) -> str:
     if script == "preserve":
         return text
-    config = "s2twp" if script == "traditional" else "t2s"
+    converter = _opencc_converter("s2twp" if script == "traditional" else "t2s")
+    return converter.convert(text) if converter is not None else text
+
+
+@lru_cache(maxsize=None)
+def _opencc_converter(config: str):
+    # Building an OpenCC converter reads its dictionaries from disk (tens of
+    # milliseconds), so one converter per config is kept for every caption.
     try:
         from opencc import OpenCC
     except Exception:
-        return text
-    return OpenCC(config).convert(text)
+        return None
+    return OpenCC(config)
 
 
 def _contains_latin(text: str) -> bool:

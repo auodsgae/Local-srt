@@ -100,10 +100,16 @@ jobs:
             "installers/LocalSRT-OnlineInstaller-$version.zip" \
             "installers/LocalSRT-$version-macOS-arm64.dmg" \
             --title "Local SRT $version" --notes-file - <<'NOTES'
-          Local SRT now opens the MyGO desktop interface with a neutral dark theme.
+          Local SRT is faster and shows real progress.
 
-          - **Windows x64:** Run the setup EXE, or use the ZIP for portable setup. Choose CPU or NVIDIA CUDA during installation.
-          - **macOS 14+ on Apple Silicon:** Open the DMG and drag Local SRT to Applications. First transcription downloads the Python runtime, ffmpeg, and the Qwen speech models. This build uses the CPU and is ad hoc signed, without Apple notarization.
+          - One worker keeps the speech models loaded for the whole queue, so later files start right away.
+          - Audio is split at quiet points, and on an NVIDIA GPU several pieces are transcribed together.
+          - The progress bar shows model download size, elapsed time and time left. A Cancel button was added, and files can be added while the queue runs.
+          - If the GPU cannot be used, Local SRT switches to the CPU and says so.
+          - The Windows installer uses bundled uv, detects your NVIDIA GPU, installs tested package versions and skips packages the app does not need.
+
+          - **Windows x64:** Run the setup EXE, or use the ZIP for portable setup.
+          - **macOS 14+ on Apple Silicon:** Open the DMG and drag Local SRT to Applications. First transcription downloads the Python runtime and the Qwen speech models. This build uses the CPU and is ad hoc signed, without Apple notarization.
 
           Transcription runs locally after the downloads. Existing SRT files are preserved by saving a numbered copy.
           NOTES

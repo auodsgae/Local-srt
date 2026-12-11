@@ -39,6 +39,7 @@
           <span id="percent">0%</span>
         </div>
         <progress id="progress" value="0" max="100"></progress>
+        <p id="timing" aria-live="off"></p>
         <p id="notice" role="status" hidden></p>
       </section>
       <div class="actions">
@@ -48,6 +49,7 @@
           <option value="cpu">CPU</option>
         </select>
         <button id="start" class="primary" type="button" disabled>Transcribe</button>
+        <button id="cancel" type="button" hidden>Cancel</button>
       </div>
     </footer>
   </main>

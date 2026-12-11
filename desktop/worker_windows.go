@@ -34,9 +34,6 @@ func (r workerRuntime) configureCommand(cmd *exec.Cmd) {
 	if r.root == "" {
 		return
 	}
-	if ffmpeg := filepath.Join(r.root, "app", "ffmpeg"); isFile(filepath.Join(ffmpeg, "ffmpeg.exe")) {
-		cmd.Env = append(cmd.Env, "PATH="+ffmpeg+string(os.PathListSeparator)+os.Getenv("PATH"))
-	}
 	if os.Getenv("LOCAL_SRT_APP_DATA") == "" && r.python == filepath.Join(r.root, "python", "python.exe") {
 		cmd.Env = append(cmd.Env, "LOCAL_SRT_APP_DATA="+filepath.Join(r.root, "data"))
 	}
