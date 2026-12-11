@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 var mediaExtensions = strings.Fields(
@@ -20,18 +21,25 @@ type Job struct {
 	Output  string `json:"output,omitempty"`
 	Status  string `json:"status"`
 	Stage   string `json:"stage,omitempty"`
+	Phase   string `json:"phase,omitempty"`
 	Percent int    `json:"percent"`
-	Error   string `json:"error,omitempty"`
+	// Busy means the current step has no measurable progress yet.
+	Busy bool `json:"busy"`
+	// ETA is the estimated seconds left in the current step, or -1.
+	ETA       int    `json:"eta"`
+	StartedAt int64  `json:"startedAt,omitempty"`
+	Error     string `json:"error,omitempty"`
 }
 
 type Snapshot struct {
-	Jobs     []Job  `json:"jobs"`
-	Running  bool   `json:"running"`
-	Active   int    `json:"active"`
-	Device   string `json:"device"`
-	CUDA     bool   `json:"cuda"`
-	Notice   string `json:"notice"`
-	Revision int    `json:"revision"`
+	Jobs       []Job  `json:"jobs"`
+	Running    bool   `json:"running"`
+	Active     int    `json:"active"`
+	Device     string `json:"device"`
+	CUDA       bool   `json:"cuda"`
+	Notice     string `json:"notice"`
+	Revision   int    `json:"revision"`
+	Cancelling bool   `json:"cancelling"`
 }
 
 type queue struct {
@@ -42,6 +50,9 @@ type queue struct {
 	device   string
 	notice   string
 	revision int
+
+	session    *workerSession
+	cancelling bool
 }
 
 func newQueue() *queue {
@@ -58,6 +69,7 @@ func (q *queue) snapshot() Snapshot {
 	return Snapshot{
 		Jobs: slices.Clone(q.jobs), Running: q.running, Active: q.active,
 		Device: q.device, CUDA: supportsCUDA, Notice: q.notice, Revision: q.revision,
+		Cancelling: q.cancelling,
 	}
 }
 
@@ -73,10 +85,6 @@ func (q *queue) add(paths []string) {
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if q.running {
-		q.setNotice("Wait for the queue to finish before adding more files.")
-		return
-	}
 	skipped := 0
 	for _, path := range paths {
 		path, err := filepath.Abs(path)
@@ -92,7 +100,7 @@ func (q *queue) add(paths []string) {
 		if slices.ContainsFunc(q.jobs, func(job Job) bool { return strings.EqualFold(job.Input, path) }) {
 			continue
 		}
-		q.jobs = append(q.jobs, Job{Input: path, Name: filepath.Base(path), Status: "queued"})
+		q.jobs = append(q.jobs, Job{Input: path, Name: filepath.Base(path), Status: "queued", ETA: -1})
 	}
 	if skipped > 0 {
 		q.setNotice(fmt.Sprintf("Skipped %d unsupported or unavailable file(s).", skipped))
@@ -122,7 +130,7 @@ func (q *queue) start(device string) error {
 	if device != "cpu" && !(supportsCUDA && device == "cuda") {
 		return errors.New("Select an available transcription device.")
 	}
-	if !slices.ContainsFunc(q.jobs, func(job Job) bool { return job.Status == "queued" || job.Status == "failed" }) {
+	if !slices.ContainsFunc(q.jobs, func(job Job) bool { return job.Status != "saved" }) {
 		return errors.New("Add a file to transcribe.")
 	}
 	runtime, err := findWorker()
@@ -130,12 +138,14 @@ func (q *queue) start(device string) error {
 		return err
 	}
 	q.running = true
+	q.cancelling = false
 	q.device = device
 	for i := range q.jobs {
 		if q.jobs[i].Status != "saved" {
 			q.jobs[i].Status = "queued"
 			q.jobs[i].Percent = 0
 			q.jobs[i].Error = ""
+			q.jobs[i].ETA = -1
 		}
 	}
 	q.setNotice("")
@@ -143,40 +153,119 @@ func (q *queue) start(device string) error {
 	return nil
 }
 
+// cancel stops the file in progress and leaves the rest of the queue waiting.
+func (q *queue) cancel() error {
+	q.mu.Lock()
+	if !q.running {
+		q.mu.Unlock()
+		return nil
+	}
+	q.cancelling = true
+	q.revision++
+	session := q.session
+	q.mu.Unlock()
+	if session != nil {
+		session.kill()
+	}
+	return nil
+}
+
+func (q *queue) nextQueued() int {
+	return slices.IndexFunc(q.jobs, func(job Job) bool { return job.Status == "queued" })
+}
+
 func (q *queue) run(runtime workerRuntime, device string) {
 	q.mu.Lock()
-	for i, job := range q.jobs {
-		if job.Status == "saved" {
-			continue
+	for {
+		i := q.nextQueued()
+		if i < 0 || q.cancelling {
+			break
 		}
 		q.active = i
-		q.jobs[i].Status, q.jobs[i].Stage = "working", "Starting worker"
+		job := &q.jobs[i]
+		job.Status, job.Stage, job.Phase, job.Busy, job.ETA = "working", "Starting", "start", true, -1
+		job.StartedAt = time.Now().UnixMilli()
+		input := job.Input
+		session := q.session
 		q.revision++
 		q.mu.Unlock()
 
-		output, err := runtime.transcribe(job.Input, device, func(event workerEvent) {
+		update := func(event workerEvent) {
 			q.mu.Lock()
 			defer q.mu.Unlock()
 			active := &q.jobs[i]
-			if event.Stage != "" {
-				active.Stage = event.Stage
+			if event.Type == "device" {
+				q.device = event.Device
+				q.setNotice(event.Message)
+				return
 			}
-			if event.Percent != nil && *event.Percent < 100 {
-				active.Percent = max(active.Percent, *event.Percent)
-			}
+			applyProgress(active, event)
 			q.revision++
-		})
+		}
+
+		var output string
+		var err error
+		if session == nil || !session.alive() {
+			session, err = runtime.start(update)
+			q.mu.Lock()
+			q.session = session
+			cancelled := q.cancelling
+			q.mu.Unlock()
+			if err == nil && cancelled {
+				session.kill()
+			}
+		}
+		if err == nil {
+			output, err = session.transcribe(input, device, update)
+		}
 
 		q.mu.Lock()
-		q.jobs[i].Stage = ""
-		if err != nil {
-			q.jobs[i].Status, q.jobs[i].Error = "failed", err.Error()
-		} else {
-			q.jobs[i].Status, q.jobs[i].Output, q.jobs[i].Percent = "saved", output, 100
+		job = &q.jobs[i]
+		job.Stage, job.Phase, job.Busy, job.ETA = "", "", false, -1
+		switch {
+		case q.cancelling:
+			job.Status, job.Percent = "queued", 0
+		case err != nil:
+			job.Status, job.Error = "failed", err.Error()
+		default:
+			job.Status, job.Output, job.Percent = "saved", output, 100
 		}
 		q.revision++
 	}
+	session := q.session
+	q.session = nil
+	cancelled := q.cancelling
 	q.running = false
-	q.setNotice("")
+	q.cancelling = false
+	if cancelled {
+		q.setNotice("Cancelled. Press Transcribe to continue with the remaining files.")
+	} else if q.notice == "" || !strings.Contains(q.notice, "CPU") {
+		q.setNotice("")
+	}
+	q.revision++
 	q.mu.Unlock()
+	if session != nil {
+		session.close()
+	}
+}
+
+func applyProgress(job *Job, event workerEvent) {
+	if event.Stage != "" {
+		job.Stage = event.Stage
+	}
+	if event.Phase != "" && event.Phase != job.Phase {
+		job.Phase = event.Phase
+		job.Percent = 0
+	}
+	if event.Mode == "indeterminate" {
+		job.Busy = true
+	}
+	if event.Percent != nil {
+		job.Busy = false
+		job.Percent = min(100, max(0, *event.Percent))
+	}
+	job.ETA = -1
+	if event.ETA != nil {
+		job.ETA = *event.ETA
+	}
 }

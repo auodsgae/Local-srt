@@ -66,14 +66,16 @@ Windows x64 請執行 `LocalSRT-Setup-v0.2.1.exe`。Apple Silicon Mac（macOS 14
 
 - The Windows installer downloads the required runtime files during setup with the bundled `uv`. Downloads are cached, so running the installer again is fast.
 - ffmpeg comes with the `imageio-ffmpeg` Python package, so there is no separate ffmpeg download. An ffmpeg already on your PATH is used first.
-- Qwen speech models download later during first transcription.
+- Qwen speech models download later during first transcription, with progress shown in the app.
+- Package versions are pinned in `packaging/constraints.txt`, so every install gets the versions that were tested together.
 - The NVIDIA GPU option requires a compatible NVIDIA GPU and driver.
 
 ## 重要注意事項
 
 - Windows 安裝程式會在設定過程中用內附的 `uv` 下載必要的執行環境。下載內容會被快取，重新執行安裝程式會很快。
 - ffmpeg 由 `imageio-ffmpeg` Python 套件提供，不再另外下載 ffmpeg。若 PATH 上已經有 ffmpeg，會優先使用它。
-- Qwen 語音模型會在第一次轉錄時再下載。
+- Qwen 語音模型會在第一次轉錄時再下載，App 會顯示下載進度。
+- 套件版本固定在 `packaging/constraints.txt`，每次安裝都會拿到一起測試過的版本。
 - NVIDIA GPU 選項需要相容的 NVIDIA GPU 與驅動程式。
 
 ## Build installers

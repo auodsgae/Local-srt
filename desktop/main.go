@@ -35,6 +35,7 @@ func (d *Desktop) PickFiles(ctx context.Context) error {
 func (d *Desktop) Snapshot() Snapshot        { return d.queue.snapshot() }
 func (d *Desktop) Start(device string) error { return d.queue.start(device) }
 func (d *Desktop) Clear() error              { return d.queue.clear() }
+func (d *Desktop) Cancel() error             { return d.queue.cancel() }
 
 func main() {
 	frontend, err := fs.Sub(assets, "frontend")
@@ -58,7 +59,7 @@ func main() {
 			defer q.mu.Unlock()
 			if q.running {
 				e.PreventDefault()
-				q.setNotice("Wait for the queue to finish before closing.")
+				q.setNotice("Cancel the transcription before closing Local SRT.")
 			}
 		})
 	})

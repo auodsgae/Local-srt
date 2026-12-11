@@ -41,6 +41,9 @@ TORCH_INDEXES = {
 TORCH_LOCAL_TAGS = {"cpu": "+cpu", "cuda": "+cu128"}
 WEBVIEW2_URL = "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
 WEBVIEW2_CLIENT = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+# Oldest driver branch that runs the CUDA 12.8 PyTorch build (CUDA minor
+# version compatibility on Windows).
+MIN_CUDA_DRIVER = 528
 DESKTOP_EXE = "LocalSRT-MyGO.exe"
 IS_WINDOWS = sys.platform == "win32"
 
@@ -81,19 +84,51 @@ def find_uv(explicit: str | None) -> Path:
     raise InstallError("Could not find uv. Run this installer from the Local SRT release package.")
 
 
+def detect_nvidia_gpu() -> tuple[str, str] | None:
+    """Return (GPU name, driver version) when an NVIDIA GPU and driver are present."""
+    candidates = [shutil.which("nvidia-smi")]
+    if IS_WINDOWS:
+        candidates.append(str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "nvidia-smi.exe"))
+    for smi in candidates:
+        if not smi or not Path(smi).is_file():
+            continue
+        found = output([smi, "--query-gpu=name,driver_version", "--format=csv,noheader"])
+        if found:
+            name, _, driver = found.splitlines()[0].rpartition(",")
+            return name.strip(), driver.strip()
+    return None
+
+
+def driver_supports_cuda(driver: str) -> bool:
+    try:
+        major = int(driver.split(".")[0])
+    except ValueError:
+        return True
+    return major >= MIN_CUDA_DRIVER
+
+
 def choose_runtime(runtime: str) -> str:
     if runtime != "ask":
         return runtime
     if not IS_WINDOWS:
         return "cpu"
+    gpu = detect_nvidia_gpu()
+    recommended = "cuda" if gpu and driver_supports_cuda(gpu[1]) else "cpu"
     print()
+    if gpu:
+        print(f"Found NVIDIA GPU: {gpu[0]} (driver {gpu[1]})")
+        if not driver_supports_cuda(gpu[1]):
+            print(f"This driver is too old for GPU mode. Update the NVIDIA driver to {MIN_CUDA_DRIVER} or newer to use it.")
+    else:
+        print("No NVIDIA GPU was found, so the CPU runtime is recommended.")
     print("Choose the speech runtime to download:")
-    print("  1. CPU - smaller download, works on most Windows computers")
-    print("  2. NVIDIA GPU - bigger download, faster if this computer has a compatible NVIDIA GPU")
+    print("  1. CPU - smaller download, works on most Windows computers" + (" (recommended)" if recommended == "cpu" else ""))
+    print("  2. NVIDIA GPU - bigger download, much faster on a compatible NVIDIA GPU" + (" (recommended)" if recommended == "cuda" else ""))
+    default = "2" if recommended == "cuda" else "1"
     try:
-        choice = input("Type 1 or 2, then press Enter: ").strip()
+        choice = input(f"Type 1 or 2, then press Enter [{default}]: ").strip() or default
     except EOFError:
-        choice = ""
+        choice = default
     return "cuda" if choice == "2" else "cpu"
 
 
@@ -182,17 +217,63 @@ def prepare_portable_python(uv: Path, root: Path, temp: Path, env: dict[str, str
     return python
 
 
-def install_packages(uv: Path, python: Path, wheel: Path, runtime: str, torch_index: str, env: dict[str, str]) -> None:
+def pinned_requirements(payload_dir: Path, temp: Path) -> tuple[str | None, list[str | Path]]:
+    """Read the tested versions shipped with the package.
+
+    Returns the tested torch version and the uv options that pin every other
+    package and leave out the demo-only dependencies of qwen-asr.
+    """
+    options: list[str | Path] = []
+    torch_version = None
+    constraints = next(payload_dir.rglob("constraints.txt"), None)
+    if constraints is not None:
+        kept = []
+        for line in constraints.read_text(encoding="utf-8").splitlines():
+            name = line.split("==")[0].strip().lower()
+            if name == "torch":
+                # Torch comes from the PyTorch index in its own step.
+                torch_version = line.split("==")[1].split(";")[0].strip()
+                continue
+            kept.append(line)
+        without_torch = temp / "constraints.txt"
+        without_torch.write_text("\n".join(kept) + "\n", encoding="utf-8")
+        options += ["--constraints", without_torch]
+    excludes = next(payload_dir.rglob("excludes.txt"), None)
+    if excludes is not None:
+        options += ["--excludes", excludes]
+    return torch_version, options
+
+
+def install_packages(
+    uv: Path,
+    python: Path,
+    wheel: Path,
+    runtime: str,
+    torch_index: str,
+    pins: tuple[str | None, list[str | Path]],
+    env: dict[str, str],
+) -> None:
+    torch_version, options = pins
     step(f"Installing PyTorch ({'NVIDIA GPU' if runtime == 'cuda' else 'CPU'})")
-    torch_cmd: list[str | Path] = [uv, "pip", "install", "--python", python, "torch", "--index-url", torch_index]
     installed = output([python, "-c", "import importlib.metadata as m; print(m.version('torch'))"])
+    reinstall: list[str | Path] = []
     if installed and not installed.endswith(TORCH_LOCAL_TAGS[runtime]):
         print(f"Replacing torch {installed} with the {runtime} build.")
-        torch_cmd += ["--reinstall-package", "torch"]
-    run(torch_cmd, env)
+        reinstall = ["--reinstall-package", "torch"]
+    base: list[str | Path] = [uv, "pip", "install", "--python", python, "--compile-bytecode", "--index-url", torch_index]
+    try:
+        run(base + [f"torch=={torch_version}" if torch_version else "torch"] + reinstall, env)
+    except InstallError:
+        if not torch_version:
+            raise
+        print(f"torch {torch_version} is not available for this runtime, so the newest build is used.")
+        run(base + ["torch"] + reinstall, env)
 
     step("Installing Local SRT, speech libraries and ffmpeg")
-    run([uv, "pip", "install", "--python", python, "--reinstall-package", "local-srt", wheel, "hf_xet"], env)
+    run(
+        [uv, "pip", "install", "--python", python, "--compile-bytecode", *options, "--reinstall-package", "local-srt", wheel, "hf_xet"],
+        env,
+    )
 
 
 def verify(python: Path) -> None:
@@ -320,7 +401,7 @@ def main(argv: list[str] | None = None) -> int:
             remove_tree(root / ".venv")
         else:
             python = prepare_venv(uv, root, env)
-        install_packages(uv, python, wheel, runtime, torch_index, env)
+        install_packages(uv, python, wheel, runtime, torch_index, pinned_requirements(payload_dir, temp), env)
         verify(python)
 
         # Older installers kept an editable copy of the source and a separate
