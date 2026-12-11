@@ -29,6 +29,16 @@ jobs:
       - name: Build online installer zip
         shell: pwsh
         run: .\scripts\build_online_installer.ps1
+      - name: Build setup executable
+        shell: pwsh
+        run: .\scripts\build_installer_exe.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installers
+          path: |
+            release/LocalSRT-Setup-*.exe
+            release/LocalSRT-OnlineInstaller-*.zip
+          if-no-files-found: error
       - name: Install from the zip (portable, CPU)
         shell: pwsh
         run: |
